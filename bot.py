@@ -5,10 +5,13 @@ from discord.ext import commands
 from dotenv import load_dotenv
 import yt_dlp 
 from dataclasses import dataclass, field
+import logging
 
 load_dotenv()
 intents = discord.Intents.default()
 bot = commands.Bot(command_prefix="!", intents=intents)
+if not discord.opus.is_loaded():
+    discord.opus.load_opus("/opt/homebrew/lib/libopus.dylib")
 
 @dataclass
 class Track:
@@ -39,6 +42,55 @@ def fetch_playlist(url: str) -> list[Track]:
         Track(e.get("title", "Unknown"), e.get("url") or f"https://www.youtube.com/watch?v={e['id']}")
         for e in entries if e
     ]
+
+FFMPEG_OPTS = {"options": "-vn"}
+
+
+DOWNLOAD_DIR = "downloads"
+os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+
+
+def download_audio(video_url: str) -> str:
+    opts = {
+        "format": "bestaudio/best",
+        "quiet": True,
+        "noplaylist": True,
+        "outtmpl": os.path.join(DOWNLOAD_DIR, "%(id)s.%(ext)s"),
+        "remote_components": ["ejs:github"],
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(video_url, download=True)
+        return ydl.prepare_filename(info)
+
+
+async def play_current(guild: discord.Guild):
+    player = get_player(guild.id)
+    vc = guild.voice_client
+    loop = asyncio.get_running_loop()
+    track = player.queue[player.index]
+    filepath = await loop.run_in_executor(None, download_audio, track.url)
+
+    def after(error):
+        if error:
+            print("Playback error:", error)
+        if player.manual:  # a button already set the new index
+            player.manual = False
+            asyncio.run_coroutine_threadsafe(play_current(guild), loop)
+        elif player.index + 1 < len(player.queue):
+            player.index += 1
+            asyncio.run_coroutine_threadsafe(play_current(guild), loop)
+
+    vc.play(discord.FFmpegPCMAudio(filepath, **FFMPEG_OPTS), after=after)
+
+async def go_to(guild: discord.Guild, new_index: int):
+    player = get_player(guild.id)
+    vc = guild.voice_client
+    player.index = new_index
+    if vc.is_playing() or vc.is_paused():
+        player.manual = True
+        vc.stop()  # triggers after(), which plays the new index
+    else:
+        await play_current(guild)
 
 #starts the bot
 @bot.event
@@ -73,6 +125,34 @@ async def leave(interaction: discord.Interaction):
     await vc.disconnect()
     await interaction.response.send_message("Left the voice channel.")
 
+@bot.tree.command(name="beep", description="Play a test tone")
+async def beep(interaction: discord.Interaction):
+    if not interaction.user.voice:
+        await interaction.response.send_message("Join a voice channel first.", ephemeral=True)
+        return
+    if not interaction.guild.voice_client:
+        await interaction.user.voice.channel.connect()
+    vc = interaction.guild.voice_client
+    vc.play(discord.FFmpegPCMAudio("sine=frequency=440:duration=5", before_options="-f lavfi", options="-vn"))
+    await interaction.response.send_message("Playing a 5 second beep.")
 
+@bot.tree.command(name="play", description="Play a YouTube playlist or video link")
+async def play(interaction: discord.Interaction, url: str):
+    if not interaction.user.voice:
+        await interaction.response.send_message("Join a voice channel first.", ephemeral=True)
+        return
+    await interaction.response.defer()
+    if not interaction.guild.voice_client:
+        await interaction.user.voice.channel.connect()
+    loop = asyncio.get_running_loop()
+    tracks = await loop.run_in_executor(None, fetch_playlist, url)
+    if not tracks:
+        await interaction.followup.send("I couldn't find any tracks at that link.")
+        return
+    player = get_player(interaction.guild.id)
+    player.queue = tracks
+    await go_to(interaction.guild, 0)
+    await interaction.followup.send(f"Loaded {len(tracks)} tracks. Now playing: **{tracks[0].title}**")
 
-bot.run(os.getenv("DISCORD_TOKEN"))
+if __name__ == "__main__":
+    bot.run(os.getenv("DISCORD_TOKEN"), log_level=logging.DEBUG)
