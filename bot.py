@@ -3,10 +3,42 @@ import asyncio
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
+import yt_dlp 
+from dataclasses import dataclass, field
 
 load_dotenv()
 intents = discord.Intents.default()
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+@dataclass
+class Track:
+    title: str
+    url: str
+
+
+@dataclass
+class GuildPlayer:
+    queue: list = field(default_factory=list)
+    index: int = 0
+    manual: bool = False  # True when a button stopped the song
+
+
+players: dict[int, GuildPlayer] = {}
+
+
+def get_player(guild_id: int) -> GuildPlayer:
+    return players.setdefault(guild_id, GuildPlayer())
+
+
+def fetch_playlist(url: str) -> list[Track]:
+    opts = {"extract_flat": True, "quiet": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    entries = info.get("entries") or [info]
+    return [
+        Track(e.get("title", "Unknown"), e.get("url") or f"https://www.youtube.com/watch?v={e['id']}")
+        for e in entries if e
+    ]
 
 #starts the bot
 @bot.event
