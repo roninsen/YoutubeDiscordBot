@@ -80,7 +80,8 @@ async def play_current(guild: discord.Guild):
             player.index += 1
             asyncio.run_coroutine_threadsafe(play_current(guild), loop)
 
-    vc.play(discord.FFmpegPCMAudio(filepath, **FFMPEG_OPTS), after=after)
+    source = discord.PCMVolumeTransformer(discord.FFmpegPCMAudio(filepath, **FFMPEG_OPTS), volume=1.0)
+    vc.play(source, after=after)
 
 async def go_to(guild: discord.Guild, new_index: int):
     player = get_player(guild.id)
@@ -153,6 +154,7 @@ async def play(interaction: discord.Interaction, url: str):
     player.queue = tracks
     await go_to(interaction.guild, 0)
     await interaction.followup.send(f"Loaded {len(tracks)} tracks. Now playing: **{tracks[0].title}**")
+
 
 if __name__ == "__main__":
     bot.run(os.getenv("DISCORD_TOKEN"), log_level=logging.DEBUG)
