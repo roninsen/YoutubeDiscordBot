@@ -155,6 +155,26 @@ async def play(interaction: discord.Interaction, url: str):
     await go_to(interaction.guild, 0)
     await interaction.followup.send(f"Loaded {len(tracks)} tracks. Now playing: **{tracks[0].title}**")
 
+@bot.tree.command(name="shuffle", description="Shuffle the rest of the playlist")
+async def shuffle(interaction: discord.Interaction):
+    player = get_player(interaction.guild.id)
+    if len(player.queue) < 2:
+        await interaction.response.send_message(
+            "Play a playlist first. There's nothing to shuffle.", ephemeral=True
+        )
+        return
+    upcoming = player.queue[player.index + 1:]
+    if not upcoming:
+        await interaction.response.send_message(
+            "That's the last track, so there's nothing left to shuffle.", ephemeral=True
+        )
+        return
+    random.shuffle(upcoming)
+    player.queue = player.queue[: player.index + 1] + upcoming
+    preview = "\n".join(f"{i + 1}. {t.title}" for i, t in enumerate(upcoming[:3]))
+    await interaction.response.send_message(
+        f"Shuffled {len(upcoming)} upcoming tracks. Up next:\n{preview}"
+    )
 
 if __name__ == "__main__":
     bot.run(os.getenv("DISCORD_TOKEN"), log_level=logging.DEBUG)
